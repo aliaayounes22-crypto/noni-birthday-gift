@@ -193,6 +193,11 @@ h1 em, h2 em, h3 em { font-weight: 400; }
 .password-hint summary { cursor:pointer; width:fit-content; font-weight:650; color:#536f92; }
 .password-hint summary:hover { color:#a77b9c; }
 .password-hint p { background:#e9f1fa; border-left:2px solid #b3c5dc; padding:7px 10px; margin:7px 0 0; }
+.invitation-recovery { text-align:left; background:#eaf2fc; border:1px solid #b6c9df; padding:12px; margin:0 0 18px; }
+.invitation-recovery p { color:#536f92; font-size:.78rem; line-height:1.5; margin:0 0 10px; }
+.invitation-recovery input { width:100%; min-height:42px; background:#fffdfb; border:1px solid #a9bfd7; border-radius:2px; color:var(--ink); font:inherit; font-size:16px; padding:8px 10px; }
+.invitation-recovery button { display:block; width:100%; margin-top:9px; border:1px solid #8ca8c6; background:#fbfdff; color:#33587e; border-radius:2px; padding:10px; font-size:.83rem; font-weight:650; }
+.invitation-recovery #invite-error { min-height:0; margin:7px 0 0; color:#a34168; }
 .dedication-signature { font:italic 1.85rem/1.3 var(--display); color:#976382; margin-top:10px; }
 .dedication-signature [lang="ar"] { font-size:1.2em; line-height:1.25; font-weight:500; }
 .final-signature { margin:28px auto 0; display:grid; justify-items:center; gap:6px; }
@@ -232,6 +237,13 @@ h1 em, h2 em, h3 em { font-weight: 400; }
             <p class="gate-note" lang="ar-Latn" dir="ltr">Elnaharda 3ashanek enty w bas.</p>
             <div class="fine-rule"><span>♡</span></div>
             <form id="password-form" novalidate>
+              <div class="invitation-recovery" id="invitation-recovery" hidden>
+                <p>Your invitation link may have been shortened on your phone. Paste the full link or the private invitation key you received.</p>
+                <label for="invitation-key" class="form-label">Your invitation link or key</label>
+                <input id="invitation-key" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste your invitation here">
+                <button type="button" id="check-invitation">Check invitation ♡</button>
+                <p id="invite-error" role="status" aria-live="polite"></p>
+              </div>
               <label for="password" class="form-label">Enter your private password</label>
               <div class="password-field"><input id="password" type="password" autocomplete="off" spellcheck="false" aria-describedby="gate-error" required placeholder="Your password"><button id="toggle-password" class="show-password" type="button" aria-label="Show password" aria-pressed="false">Show</button></div>
               <details class="password-hint"><summary>Need a little hint? ♡</summary><p lang="ar-Latn" dir="ltr">E7na men emta? Kelma bel English + el sana elly 7ekayetna bed2et feeha.</p></details>
@@ -279,25 +291,71 @@ h1 em, h2 em, h3 em { font-weight: 400; }
   }
 
 
-  const invitationToken = new URLSearchParams(window.location.hash.slice(1)).get('gift') || '';
-  const invitationDigest = 'd964fe1eb9e247f0676d47b29434b2d609d6f46e736219b4afa835584e5dface';
-  const invitationRequired = 'Use your personal invitation link.';
-  let invitationValid = null;
+  function extractInvitationToken(value) {
+    const text = String(value || '').trim();
+    if (/^[A-Za-z0-9_-]{43}$/.test(text)) return text;
+    const hash = text.includes('#') ? text.slice(text.indexOf('#') + 1) : text;
+    const candidate = new URLSearchParams(hash).get('gift') || hash;
+    return /^[A-Za-z0-9_-]{43}$/.test(candidate) ? candidate : '';
+  }
 
-  async function validateInvitation() {
-    if (!window.crypto?.subtle || !/^[A-Za-z0-9_-]{43}$/.test(invitationToken)) return false;
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(invitationToken));
+  let invitationToken = extractInvitationToken(window.location.hash);
+  const invitationDigest = 'd964fe1eb9e247f0676d47b29434b2d609d6f46e736219b4afa835584e5dface';
+  const invitationRequired = 'Paste the full invitation link or key above first.';
+  const recovery = document.getElementById('invitation-recovery');
+  const invitationInput = document.getElementById('invitation-key');
+  const invitationButton = document.getElementById('check-invitation');
+  const invitationError = document.getElementById('invite-error');
+  let invitationValid = false;
+
+  async function validateInvitation(token) {
+    if (!window.crypto?.subtle || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
     const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     return hex === invitationDigest;
   }
 
-  const invitationReady = validateInvitation().catch(() => false).then((valid) => {
+  function updateInvitationGate(valid) {
     invitationValid = valid;
-    if (!valid) {
-      error.textContent = window.crypto?.subtle ? invitationRequired : 'Please open this gift in a current browser.';
-      submit.disabled = true;
+    recovery.hidden = valid;
+    input.disabled = !valid;
+    toggle.disabled = !valid;
+    submit.disabled = !valid;
+    error.textContent = valid ? '' : invitationRequired;
+    if (!window.crypto?.subtle) {
+      invitationButton.disabled = true;
+      invitationError.textContent = 'Please open this gift in a current browser such as Safari or Chrome.';
     }
-    return valid;
+  }
+
+  submit.disabled = true;
+  const invitationReady = validateInvitation(invitationToken).catch(() => false).then(updateInvitationGate);
+
+  async function recoverInvitation() {
+    await invitationReady;
+    const candidate = extractInvitationToken(invitationInput.value);
+    invitationButton.disabled = true;
+    invitationError.textContent = '';
+    try {
+      if (!(await validateInvitation(candidate))) {
+        invitationError.textContent = 'That invitation is incomplete. Paste the full link or private key and try again.';
+        return;
+      }
+      invitationToken = candidate;
+      window.history.replaceState(null, '', window.location.pathname + '#gift=' + invitationToken);
+      invitationInput.value = '';
+      updateInvitationGate(true);
+      input.focus();
+    } catch {
+      invitationError.textContent = 'Could not check the invitation. Try again.';
+    } finally {
+      invitationButton.disabled = false;
+    }
+  }
+
+  invitationButton.addEventListener('click', recoverInvitation);
+  invitationInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); recoverInvitation(); }
   });
   window.addEventListener('hashchange', () => window.location.reload());
 
@@ -338,7 +396,8 @@ h1 em, h2 em, h3 em { font-weight: 400; }
       showError('Please open this gift in a current browser.');
       return;
     }
-    if (!(await invitationReady)) { showError(invitationRequired); return; }
+    await invitationReady;
+    if (!invitationValid) { showError(invitationRequired); return; }
     submit.disabled = true;
     submit.textContent = 'Opening your invitation…';
     error.textContent = '';
@@ -353,6 +412,13 @@ h1 em, h2 em, h3 em { font-weight: 400; }
       document.open();
       document.write(html);
       document.close();
+      document.addEventListener('click', (event) => {
+        if (!event.target.closest?.('#restart')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        window.history.replaceState(null, '', window.location.pathname + '#gift=' + invitationToken);
+        window.location.reload();
+      }, true);
     } catch (failure) {
       showError(failure.name === 'NoniGiftDownloadError' ? failure.message : 'Try again, birthday girl ♡');
       submit.disabled = false;
